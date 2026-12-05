@@ -1,6 +1,7 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
+import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -10,6 +11,8 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {NoteFileManager} from './fileManager.js';
 
+const AUTO_SAVE_DELAY_MS = 500;
+
 const TakeNoteIndicator = GObject.registerClass(
 class TakeNoteIndicator extends PanelMenu.Button {
     _init() {
@@ -18,6 +21,9 @@ class TakeNoteIndicator extends PanelMenu.Button {
         this._fileManager = new NoteFileManager();
         this._activeFilename = null;
         this._searchQuery = '';
+        this._autoSaveTimeoutId = null;
+        this._isLoadingNote = false;
+        this._hasUnsavedChanges = false;
 
         const topBarBox = new St.BoxLayout({
             style_class: 'panel-status-menu-box'
@@ -37,6 +43,8 @@ class TakeNoteIndicator extends PanelMenu.Button {
         this.menu.connect('open-state-changed', (_menu, isOpen) => {
             if (isOpen) {
                 this._showListView();
+            } else {
+                this._flushAutoSave();
             }
         });
     }
@@ -132,7 +140,8 @@ class TakeNoteIndicator extends PanelMenu.Button {
         this._notesScrollView = new St.ScrollView({
             style_class: 'take-note-scroll',
             hscrollbar_policy: St.PolicyType.NEVER,
-            vscrollbar_policy: St.PolicyType.AUTOMATIC
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            enable_mouse_scrolling: true
         });
 
         this._notesListContainer = new St.BoxLayout({
@@ -168,6 +177,7 @@ class TakeNoteIndicator extends PanelMenu.Button {
             style_class: 'take-note-secondary-btn'
         });
         backButton.connect('clicked', () => {
+            this._flushAutoSave();
             this._showListView();
         });
 
@@ -196,6 +206,8 @@ class TakeNoteIndicator extends PanelMenu.Button {
             style_class: 'take-note-editor-scroll',
             hscrollbar_policy: St.PolicyType.NEVER,
             vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            overlay_scrollbars: false,
+            enable_mouse_scrolling: true,
             reactive: true
         });
 
@@ -206,26 +218,74 @@ class TakeNoteIndicator extends PanelMenu.Button {
             reactive: true
         });
 
-        this._editorEntry = new St.Entry({
-            style_class: 'take-note-textarea',
-            can_focus: true,
-            x_expand: true,
-            y_expand: true
+        const textColor = new Clutter.Color({
+            red: 255,
+            green: 255,
+            blue: 255,
+            alpha: 255
         });
 
-        const clutterText = this._editorEntry.clutter_text;
-        clutterText.set_editable(true);
-        clutterText.set_single_line_mode(false);
-        clutterText.set_activatable(false);
-        clutterText.set_line_wrap(true);
-        clutterText.set_line_wrap_mode(2);
+        const selectionBgColor = new Clutter.Color({
+            red: 53,
+            green: 132,
+            blue: 228,
+            alpha: 200
+        });
 
-        this._editorContentBox.add_child(this._editorEntry);
+        this._editorText = new Clutter.Text({
+            editable: true,
+            selectable: true,
+            reactive: true,
+            single_line_mode: false,
+            activatable: false,
+            line_wrap: true,
+            line_wrap_mode: Pango.WrapMode.WORD_CHAR,
+            ellipsize: Pango.EllipsizeMode.NONE,
+            font_name: 'Monospace 10',
+            color: textColor,
+            cursor_color: textColor,
+            selected_text_color: textColor,
+            selection_color: selectionBgColor,
+            x_expand: true,
+            y_expand: false,
+            y_align: Clutter.ActorAlign.START
+        });
+
+        this._editorText.connect('cursor-changed', () => {
+            this._scrollCursorIntoView();
+        });
+
+        this._editorText.connect('text-changed', () => {
+            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                this._scrollCursorIntoView();
+                return GLib.SOURCE_REMOVE;
+            });
+
+            if (this._isLoadingNote) {
+                return;
+            }
+            if (this._activeFilename === null) {
+                return;
+            }
+
+            this._scheduleAutoSave();
+        });
+
+        this._editorContentBox.connect('key-press-event', (_actor, event) => {
+            const symbol = event.get_key_symbol();
+            const isNavigationKey = this._isEditorNavigationKey(symbol);
+            if (isNavigationKey) {
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        this._editorContentBox.add_child(this._editorText);
         this._editorScrollView.add_child(this._editorContentBox);
         this._editorViewBox.add_child(this._editorScrollView);
 
-        this._editorContentBox.connect('button-press-event', () => {
-            this._editorEntry.clutter_text.grab_key_focus();
+        this._editorScrollView.connect('button-press-event', () => {
+            this._editorText.grab_key_focus();
             return Clutter.EVENT_PROPAGATE;
         });
 
@@ -234,25 +294,131 @@ class TakeNoteIndicator extends PanelMenu.Button {
         });
 
         this._statusLabel = new St.Label({
-            text: 'Plain text UTF-8',
+            text: 'Auto-save enabled',
             style_class: 'take-note-footer',
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER
         });
 
-        const saveButton = new St.Button({
-            label: 'Save Note',
-            style_class: 'take-note-primary-btn'
-        });
-        saveButton.connect('clicked', () => {
-            this._handleSaveActiveNote();
-        });
-
         editorFooter.add_child(this._statusLabel);
-        editorFooter.add_child(saveButton);
         this._editorViewBox.add_child(editorFooter);
 
         this._rootBox.add_child(this._editorViewBox);
+    }
+
+    _cancelAutoSaveTimer() {
+        if (this._autoSaveTimeoutId !== null) {
+            GLib.source_remove(this._autoSaveTimeoutId);
+            this._autoSaveTimeoutId = null;
+        }
+    }
+
+    _scheduleAutoSave() {
+        this._hasUnsavedChanges = true;
+        this._statusLabel.set_text('Saving...');
+        this._cancelAutoSaveTimer();
+
+        this._autoSaveTimeoutId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT,
+            AUTO_SAVE_DELAY_MS,
+            () => {
+                this._autoSaveTimeoutId = null;
+                this._saveActiveNote();
+                return GLib.SOURCE_REMOVE;
+            }
+        );
+    }
+
+    _flushAutoSave() {
+        this._cancelAutoSaveTimer();
+        if (this._hasUnsavedChanges) {
+            this._saveActiveNote();
+        }
+    }
+
+    _saveActiveNote() {
+        if (this._activeFilename === null) {
+            return;
+        }
+
+        const updatedText = this._editorText.get_text();
+        const saved = this._fileManager.saveNote(this._activeFilename, updatedText);
+        if (saved) {
+            this._hasUnsavedChanges = false;
+            this._statusLabel.set_text('Saved');
+        } else {
+            this._statusLabel.set_text('Error saving file');
+        }
+    }
+
+    _isEditorNavigationKey(symbol) {
+        if (symbol === Clutter.KEY_Up) {
+            return true;
+        }
+        if (symbol === Clutter.KEY_Down) {
+            return true;
+        }
+        if (symbol === Clutter.KEY_Left) {
+            return true;
+        }
+        if (symbol === Clutter.KEY_Right) {
+            return true;
+        }
+        if (symbol === Clutter.KEY_Return) {
+            return true;
+        }
+        if (symbol === Clutter.KEY_KP_Enter) {
+            return true;
+        }
+        if (symbol === Clutter.KEY_Home) {
+            return true;
+        }
+        if (symbol === Clutter.KEY_End) {
+            return true;
+        }
+        if (symbol === Clutter.KEY_Page_Up) {
+            return true;
+        }
+        if (symbol === Clutter.KEY_Page_Down) {
+            return true;
+        }
+        return false;
+    }
+
+    _scrollCursorIntoView() {
+        if (!this._editorViewBox.visible) {
+            return;
+        }
+
+        const vadj = this._editorScrollView.vadjustment;
+        if (vadj === null) {
+            return;
+        }
+        if (vadj === undefined) {
+            return;
+        }
+
+        const cursorPosition = this._editorText.get_cursor_position();
+        const [found, _cursorX, cursorY, lineHeight] = this._editorText.position_to_coords(cursorPosition);
+        if (!found) {
+            return;
+        }
+
+        const padding = 8;
+        const cursorTop = cursorY;
+        const cursorBottom = cursorY + lineHeight + padding;
+        const visibleBottom = vadj.value + vadj.page_size;
+
+        if (cursorBottom > visibleBottom) {
+            vadj.value = cursorBottom - vadj.page_size;
+        } else if (cursorTop < vadj.value) {
+            const nextValue = cursorTop - padding;
+            if (nextValue < 0) {
+                vadj.value = 0;
+            } else {
+                vadj.value = nextValue;
+            }
+        }
     }
 
     _toggleNewFileRow() {
@@ -352,6 +518,7 @@ class TakeNoteIndicator extends PanelMenu.Button {
 
     _showListView() {
         this._activeFilename = null;
+        this._hasUnsavedChanges = false;
         this._newFileBox.visible = false;
         this._editorViewBox.visible = false;
         this._listViewBox.visible = true;
@@ -359,35 +526,31 @@ class TakeNoteIndicator extends PanelMenu.Button {
     }
 
     _openEditorForNote(filename) {
+        this._cancelAutoSaveTimer();
         this._activeFilename = filename;
+        this._hasUnsavedChanges = false;
         const content = this._fileManager.readNote(filename);
 
+        this._isLoadingNote = true;
         this._editorFilenameLabel.set_text(filename);
-        this._editorEntry.set_text(content);
-        this._statusLabel.set_text('Plain text UTF-8');
+        this._editorText.set_text(content);
+        this._isLoadingNote = false;
+        this._statusLabel.set_text('Saved');
 
         this._listViewBox.visible = false;
         this._editorViewBox.visible = true;
         GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
             if (this._editorViewBox.visible) {
-                this._editorEntry.clutter_text.grab_key_focus();
+                const vadj = this._editorScrollView.vadjustment;
+                if (vadj !== null) {
+                    if (vadj !== undefined) {
+                        vadj.value = 0;
+                    }
+                }
+                this._editorText.grab_key_focus();
             }
             return GLib.SOURCE_REMOVE;
         });
-    }
-
-    _handleSaveActiveNote() {
-        if (this._activeFilename === null) {
-            return;
-        }
-
-        const updatedText = this._editorEntry.get_text();
-        const saved = this._fileManager.saveNote(this._activeFilename, updatedText);
-        if (saved) {
-            this._statusLabel.set_text('Saved');
-        } else {
-            this._statusLabel.set_text('Error saving file');
-        }
     }
 
     _handleDeleteActiveNote() {
@@ -395,8 +558,15 @@ class TakeNoteIndicator extends PanelMenu.Button {
             return;
         }
 
+        this._cancelAutoSaveTimer();
+        this._hasUnsavedChanges = false;
         this._fileManager.deleteNote(this._activeFilename);
         this._showListView();
+    }
+
+    destroy() {
+        this._flushAutoSave();
+        super.destroy();
     }
 });
 
