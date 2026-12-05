@@ -1,0 +1,9 @@
+{
+  "uuid": "take-note@local",
+  "name": "Take-note",
+  "description": "Create, view, and edit local .txt notes directly from the GNOME top bar.",
+  "shell-version": [
+    "46"
+  ],
+  "version": 1
+}

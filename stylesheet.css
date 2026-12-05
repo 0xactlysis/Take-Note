@@ -1,0 +1,74 @@
+.take-note-container {
+    width: 300px;
+    padding: 6px;
+}
+
+.take-note-view {
+    spacing: 6px;
+}
+
+.take-note-header,
+.take-note-new-row,
+.take-note-editor-footer {
+    spacing: 6px;
+}
+
+.take-note-title,
+.take-note-editor-title,
+.take-note-row-title {
+    font-weight: bold;
+}
+
+.take-note-primary-btn,
+.take-note-secondary-btn,
+.take-note-danger-btn {
+    padding: 4px 8px;
+}
+
+.take-note-danger-btn {
+    color: #ff7b63;
+}
+
+.take-note-entry,
+.take-note-search-entry {
+    padding: 4px 6px;
+}
+
+.take-note-scroll {
+    max-height: 220px;
+}
+
+.take-note-list {
+    spacing: 2px;
+}
+
+.take-note-row-btn {
+    padding: 6px 8px;
+    text-align: left;
+}
+
+.take-note-row-btn:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+    border-radius: 4px;
+}
+
+.take-note-row-preview,
+.take-note-footer {
+    font-size: 0.85em;
+    opacity: 0.7;
+}
+
+.take-note-editor-scroll {
+    height: 170px;
+}
+
+.take-note-textarea {
+    font-family: monospace;
+    min-height: 160px;
+}
+
+.take-note-empty {
+    padding: 12px 0;
+    opacity: 0.7;
+    text-align: center;
+}
