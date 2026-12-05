@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 
@@ -23,21 +24,14 @@ class TakeNoteIndicator extends PanelMenu.Button {
         });
 
         const topBarIcon = new St.Icon({
-            icon_name: 'accessories-text-editor-symbolic',
+            icon_name: 'document-edit-symbolic',
             style_class: 'system-status-icon'
         });
 
-        const topBarLabel = new St.Label({
-            text: 'Take-note',
-            y_align: Clutter.ActorAlign.CENTER
-        });
-
         topBarBox.add_child(topBarIcon);
-        topBarBox.add_child(topBarLabel);
         this.add_child(topBarBox);
 
         this._buildPopoverLayout();
-        this._seedInitialFilesIfEmpty();
         this._showListView();
 
         this.menu.connect('open-state-changed', (_menu, isOpen) => {
@@ -45,14 +39,6 @@ class TakeNoteIndicator extends PanelMenu.Button {
                 this._showListView();
             }
         });
-    }
-
-    _seedInitialFilesIfEmpty() {
-        const existingNotes = this._fileManager.listNotes();
-        if (existingNotes.length === 0) {
-            this._fileManager.saveNote('this.txt', 'First note stored in ~/.local/share/take-note/');
-            this._fileManager.saveNote('hello.txt', 'Hello from Ubuntu 24.04 GNOME Shell.');
-        }
     }
 
     _buildPopoverLayout() {
@@ -209,22 +195,39 @@ class TakeNoteIndicator extends PanelMenu.Button {
         this._editorScrollView = new St.ScrollView({
             style_class: 'take-note-editor-scroll',
             hscrollbar_policy: St.PolicyType.NEVER,
-            vscrollbar_policy: St.PolicyType.AUTOMATIC
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            reactive: true
+        });
+
+        this._editorContentBox = new St.BoxLayout({
+            vertical: true,
+            x_expand: true,
+            y_expand: true,
+            reactive: true
         });
 
         this._editorEntry = new St.Entry({
             style_class: 'take-note-textarea',
-            can_focus: true
+            can_focus: true,
+            x_expand: true,
+            y_expand: true
         });
 
         const clutterText = this._editorEntry.clutter_text;
+        clutterText.set_editable(true);
         clutterText.set_single_line_mode(false);
         clutterText.set_activatable(false);
         clutterText.set_line_wrap(true);
         clutterText.set_line_wrap_mode(2);
 
-        this._editorScrollView.add_child(this._editorEntry);
+        this._editorContentBox.add_child(this._editorEntry);
+        this._editorScrollView.add_child(this._editorContentBox);
         this._editorViewBox.add_child(this._editorScrollView);
+
+        this._editorContentBox.connect('button-press-event', () => {
+            this._editorEntry.clutter_text.grab_key_focus();
+            return Clutter.EVENT_PROPAGATE;
+        });
 
         const editorFooter = new St.BoxLayout({
             style_class: 'take-note-editor-footer'
@@ -257,7 +260,12 @@ class TakeNoteIndicator extends PanelMenu.Button {
         this._newFileBox.visible = nextVisibility;
         if (nextVisibility) {
             this._newFileEntry.set_text('');
-            this._newFileEntry.grab_key_focus();
+            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                if (this._newFileBox.visible) {
+                    this._newFileEntry.grab_key_focus();
+                }
+                return GLib.SOURCE_REMOVE;
+            });
         }
     }
 
@@ -360,7 +368,12 @@ class TakeNoteIndicator extends PanelMenu.Button {
 
         this._listViewBox.visible = false;
         this._editorViewBox.visible = true;
-        this._editorEntry.grab_key_focus();
+        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            if (this._editorViewBox.visible) {
+                this._editorEntry.clutter_text.grab_key_focus();
+            }
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _handleSaveActiveNote() {

@@ -1,74 +1,160 @@
 .take-note-container {
-    width: 300px;
-    padding: 6px;
+    width: 320px;
+    padding: 8px;
 }
 
 .take-note-view {
-    spacing: 6px;
+    spacing: 8px;
 }
 
 .take-note-header,
 .take-note-new-row,
 .take-note-editor-footer {
-    spacing: 6px;
+    spacing: 8px;
 }
 
 .take-note-title,
-.take-note-editor-title,
-.take-note-row-title {
+.take-note-editor-title {
+    font-size: 13px;
     font-weight: bold;
 }
 
+/* Buttons */
 .take-note-primary-btn,
 .take-note-secondary-btn,
 .take-note-danger-btn {
-    padding: 4px 8px;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: bold;
+    transition-duration: 120ms;
+}
+
+.take-note-primary-btn {
+    background-color: #3584e4;
+    color: #ffffff;
+}
+
+.take-note-primary-btn:hover {
+    background-color: #4a93eb;
+}
+
+.take-note-primary-btn:active {
+    background-color: #296ec2;
+}
+
+.take-note-secondary-btn {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.take-note-secondary-btn:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.take-note-secondary-btn:active {
+    background-color: rgba(255, 255, 255, 0.2);
 }
 
 .take-note-danger-btn {
+    background-color: rgba(224, 27, 36, 0.15);
     color: #ff7b63;
 }
 
-.take-note-entry,
-.take-note-search-entry {
-    padding: 4px 6px;
+.take-note-danger-btn:hover {
+    background-color: rgba(224, 27, 36, 0.28);
 }
 
+.take-note-danger-btn:active {
+    background-color: rgba(224, 27, 36, 0.4);
+}
+
+/* Inputs */
+.take-note-entry,
+.take-note-search-entry {
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 12px;
+}
+
+.take-note-entry:focus,
+.take-note-search-entry:focus {
+    border-color: #3584e4;
+    background-color: rgba(255, 255, 255, 0.09);
+}
+
+/* Notes List */
 .take-note-scroll {
-    max-height: 220px;
+    max-height: 230px;
 }
 
 .take-note-list {
-    spacing: 2px;
+    spacing: 4px;
 }
 
 .take-note-row-btn {
-    padding: 6px 8px;
+    background-color: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 6px;
+    padding: 7px 10px;
     text-align: left;
+    transition-duration: 120ms;
 }
 
 .take-note-row-btn:hover {
-    background-color: rgba(255, 255, 255, 0.08);
-    border-radius: 4px;
+    background-color: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.14);
 }
 
-.take-note-row-preview,
-.take-note-footer {
-    font-size: 0.85em;
-    opacity: 0.7;
+.take-note-row-btn:active {
+    background-color: rgba(255, 255, 255, 0.15);
 }
 
+.take-note-row-title {
+    font-size: 12.5px;
+    font-weight: bold;
+}
+
+.take-note-row-preview {
+    font-size: 11px;
+    opacity: 0.65;
+    margin-top: 2px;
+}
+
+/* Editor View */
 .take-note-editor-scroll {
-    height: 170px;
+    height: 185px;
+    background-color: rgba(0, 0, 0, 0.22);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    padding: 6px 8px;
 }
 
 .take-note-textarea {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
     font-family: monospace;
-    min-height: 160px;
+    font-size: 12px;
+    min-height: 170px;
+    padding: 0;
+}
+
+.take-note-textarea:focus {
+    border: none;
+    box-shadow: none;
+}
+
+/* Footer & Empty State */
+.take-note-footer {
+    font-size: 11px;
+    opacity: 0.6;
 }
 
 .take-note-empty {
-    padding: 12px 0;
-    opacity: 0.7;
+    font-size: 12px;
+    opacity: 0.65;
+    padding: 18px 0;
     text-align: center;
 }
