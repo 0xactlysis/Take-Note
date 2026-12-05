@@ -12,6 +12,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {NoteFileManager} from './fileManager.js';
 
 const AUTO_SAVE_DELAY_MS = 500;
+const MAX_UNDO_STEPS = 100;
 
 const TakeNoteIndicator = GObject.registerClass(
 class TakeNoteIndicator extends PanelMenu.Button {
@@ -23,7 +24,10 @@ class TakeNoteIndicator extends PanelMenu.Button {
         this._searchQuery = '';
         this._autoSaveTimeoutId = null;
         this._isLoadingNote = false;
+        this._isApplyingUndo = false;
         this._hasUnsavedChanges = false;
+        this._undoStack = [];
+        this._lastRecordedText = '';
 
         const topBarBox = new St.BoxLayout({
             style_class: 'panel-status-menu-box'
@@ -268,7 +272,16 @@ class TakeNoteIndicator extends PanelMenu.Button {
                 return;
             }
 
+            if (!this._isApplyingUndo) {
+                this._recordUndoSnapshot(this._lastRecordedText);
+                this._lastRecordedText = this._editorText.get_text();
+            }
+
             this._scheduleAutoSave();
+        });
+
+        this._editorText.connect('key-press-event', (_actor, event) => {
+            return this._handleEditorShortcutKeyPress(event);
         });
 
         this._editorContentBox.connect('key-press-event', (_actor, event) => {
@@ -304,6 +317,311 @@ class TakeNoteIndicator extends PanelMenu.Button {
         this._editorViewBox.add_child(editorFooter);
 
         this._rootBox.add_child(this._editorViewBox);
+    }
+
+    _handleEditorShortcutKeyPress(event) {
+        const symbol = event.get_key_symbol();
+        const state = event.get_state();
+        const hasCtrl = (state & Clutter.ModifierType.CONTROL_MASK) !== 0;
+        const hasShift = (state & Clutter.ModifierType.SHIFT_MASK) !== 0;
+
+        if (hasCtrl) {
+            if (symbol === Clutter.KEY_a) {
+                this._selectAllText();
+                return Clutter.EVENT_STOP;
+            }
+            if (symbol === Clutter.KEY_A) {
+                this._selectAllText();
+                return Clutter.EVENT_STOP;
+            }
+            if (symbol === Clutter.KEY_c) {
+                this._copySelectionToClipboard();
+                return Clutter.EVENT_STOP;
+            }
+            if (symbol === Clutter.KEY_C) {
+                this._copySelectionToClipboard();
+                return Clutter.EVENT_STOP;
+            }
+            if (symbol === Clutter.KEY_x) {
+                this._cutSelectionToClipboard();
+                return Clutter.EVENT_STOP;
+            }
+            if (symbol === Clutter.KEY_X) {
+                this._cutSelectionToClipboard();
+                return Clutter.EVENT_STOP;
+            }
+            if (symbol === Clutter.KEY_v) {
+                this._pasteFromClipboard();
+                return Clutter.EVENT_STOP;
+            }
+            if (symbol === Clutter.KEY_V) {
+                this._pasteFromClipboard();
+                return Clutter.EVENT_STOP;
+            }
+            if (symbol === Clutter.KEY_z) {
+                this._undoLastChange();
+                return Clutter.EVENT_STOP;
+            }
+            if (symbol === Clutter.KEY_Z) {
+                this._undoLastChange();
+                return Clutter.EVENT_STOP;
+            }
+        }
+
+        if (hasShift) {
+            const isSelectionKey = this._isSelectionDirectionKey(symbol);
+            if (isSelectionKey) {
+                this._moveCursorWithSelection(symbol);
+                return Clutter.EVENT_STOP;
+            }
+        }
+
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    _isSelectionDirectionKey(symbol) {
+        if (symbol === Clutter.KEY_Left) {
+            return true;
+        }
+        if (symbol === Clutter.KEY_Right) {
+            return true;
+        }
+        if (symbol === Clutter.KEY_Up) {
+            return true;
+        }
+        if (symbol === Clutter.KEY_Down) {
+            return true;
+        }
+        if (symbol === Clutter.KEY_Home) {
+            return true;
+        }
+        if (symbol === Clutter.KEY_End) {
+            return true;
+        }
+        return false;
+    }
+
+    _normalizeCursorIndex(rawIndex, totalLength) {
+        if (rawIndex === null) {
+            return totalLength;
+        }
+        if (rawIndex === undefined) {
+            return totalLength;
+        }
+        if (rawIndex < 0) {
+            return totalLength;
+        }
+        if (rawIndex > totalLength) {
+            return totalLength;
+        }
+        return rawIndex;
+    }
+
+    _moveCursorWithSelection(symbol) {
+        const currentText = this._editorText.get_text();
+        const totalChars = currentText.length;
+
+        const rawCursorPos = this._editorText.get_cursor_position();
+        const currentPos = this._normalizeCursorIndex(rawCursorPos, totalChars);
+
+        const rawAnchorPos = this._editorText.get_selection_bound();
+        const anchorPos = this._normalizeCursorIndex(rawAnchorPos, totalChars);
+
+        let nextPos = currentPos;
+
+        if (symbol === Clutter.KEY_Left) {
+            if (currentPos > 0) {
+                nextPos = currentPos - 1;
+            }
+        } else if (symbol === Clutter.KEY_Right) {
+            if (currentPos < totalChars) {
+                nextPos = currentPos + 1;
+            }
+        } else if (symbol === Clutter.KEY_Home) {
+            const lineStart = currentText.lastIndexOf('\n', currentPos - 1);
+            if (lineStart === -1) {
+                nextPos = 0;
+            } else {
+                nextPos = lineStart + 1;
+            }
+        } else if (symbol === Clutter.KEY_End) {
+            const lineEnd = currentText.indexOf('\n', currentPos);
+            if (lineEnd === -1) {
+                nextPos = totalChars;
+            } else {
+                nextPos = lineEnd;
+            }
+        } else if (symbol === Clutter.KEY_Up) {
+            const prevLineBreak = currentText.lastIndexOf('\n', currentPos - 1);
+            if (prevLineBreak !== -1) {
+                const currentLineStart = prevLineBreak + 1;
+                const columnOffset = currentPos - currentLineStart;
+                const prevLineStart = currentText.lastIndexOf('\n', prevLineBreak - 1) + 1;
+                const prevLineLength = prevLineBreak - prevLineStart;
+                const targetOffset = Math.min(columnOffset, prevLineLength);
+                nextPos = prevLineStart + targetOffset;
+            } else {
+                nextPos = 0;
+            }
+        } else if (symbol === Clutter.KEY_Down) {
+            const nextLineBreak = currentText.indexOf('\n', currentPos);
+            if (nextLineBreak !== -1) {
+                const prevLineBreak = currentText.lastIndexOf('\n', currentPos - 1);
+                const currentLineStart = prevLineBreak + 1;
+                const columnOffset = currentPos - currentLineStart;
+                const nextLineStart = nextLineBreak + 1;
+                const followingBreak = currentText.indexOf('\n', nextLineStart);
+                let nextLineEnd = totalChars;
+                if (followingBreak !== -1) {
+                    nextLineEnd = followingBreak;
+                }
+                const nextLineLength = nextLineEnd - nextLineStart;
+                const targetOffset = Math.min(columnOffset, nextLineLength);
+                nextPos = nextLineStart + targetOffset;
+            } else {
+                nextPos = totalChars;
+            }
+        }
+
+        this._editorText.set_cursor_position(nextPos);
+        this._editorText.set_selection_bound(anchorPos);
+        this._scrollCursorIntoView();
+    }
+
+    _selectAllText() {
+        const fullText = this._editorText.get_text();
+        const textLength = fullText.length;
+        this._editorText.set_cursor_position(textLength);
+        this._editorText.set_selection_bound(0);
+    }
+
+    _recordUndoSnapshot(previousText) {
+        if (typeof previousText !== 'string') {
+            return;
+        }
+
+        if (this._undoStack.length > 0) {
+            const topItem = this._undoStack[this._undoStack.length - 1];
+            if (topItem === previousText) {
+                return;
+            }
+        }
+
+        this._undoStack.push(previousText);
+        if (this._undoStack.length > MAX_UNDO_STEPS) {
+            this._undoStack.shift();
+        }
+    }
+
+    _undoLastChange() {
+        if (!this._editorViewBox.visible) {
+            return;
+        }
+        if (this._activeFilename === null) {
+            return;
+        }
+        if (this._undoStack.length === 0) {
+            return;
+        }
+
+        const restoredText = this._undoStack.pop();
+        this._isApplyingUndo = true;
+        this._editorText.set_text(restoredText);
+        this._editorText.set_cursor_position(restoredText.length);
+        this._lastRecordedText = restoredText;
+        this._isApplyingUndo = false;
+
+        this._statusLabel.set_text('Undid change');
+        this._scheduleAutoSave();
+    }
+
+    _copySelectionToClipboard() {
+        if (!this._editorViewBox.visible) {
+            return;
+        }
+
+        const selectedText = this._editorText.get_selection();
+        if (selectedText === null) {
+            return;
+        }
+        if (selectedText === undefined) {
+            return;
+        }
+        if (selectedText.length === 0) {
+            return;
+        }
+
+        const clipboard = St.Clipboard.get_default();
+        clipboard.set_text(St.ClipboardType.CLIPBOARD, selectedText);
+        this._statusLabel.set_text('Copied');
+    }
+
+    _cutSelectionToClipboard() {
+        if (!this._editorViewBox.visible) {
+            return;
+        }
+        if (this._activeFilename === null) {
+            return;
+        }
+
+        const selectedText = this._editorText.get_selection();
+        if (selectedText === null) {
+            return;
+        }
+        if (selectedText === undefined) {
+            return;
+        }
+        if (selectedText.length === 0) {
+            return;
+        }
+
+        const clipboard = St.Clipboard.get_default();
+        clipboard.set_text(St.ClipboardType.CLIPBOARD, selectedText);
+
+        this._recordUndoSnapshot(this._editorText.get_text());
+        this._editorText.delete_selection();
+        this._lastRecordedText = this._editorText.get_text();
+        this._statusLabel.set_text('Cut');
+        this._scheduleAutoSave();
+    }
+
+    _pasteFromClipboard() {
+        if (!this._editorViewBox.visible) {
+            return;
+        }
+        if (this._activeFilename === null) {
+            return;
+        }
+
+        const clipboard = St.Clipboard.get_default();
+        clipboard.get_text(St.ClipboardType.CLIPBOARD, (_clipboard, text) => {
+            if (text === null) {
+                return;
+            }
+            if (text === undefined) {
+                return;
+            }
+            if (text.length === 0) {
+                return;
+            }
+
+            this._recordUndoSnapshot(this._editorText.get_text());
+            this._editorText.delete_selection();
+            const cursorPos = this._editorText.get_cursor_position();
+            this._editorText.insert_text(text, cursorPos);
+            this._lastRecordedText = this._editorText.get_text();
+
+            if (!this._isLoadingNote) {
+                if (this._activeFilename !== null) {
+                    this._scheduleAutoSave();
+                }
+            }
+
+            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                this._scrollCursorIntoView();
+                return GLib.SOURCE_REMOVE;
+            });
+        });
     }
 
     _cancelAutoSaveTimer() {
@@ -519,6 +837,8 @@ class TakeNoteIndicator extends PanelMenu.Button {
     _showListView() {
         this._activeFilename = null;
         this._hasUnsavedChanges = false;
+        this._undoStack = [];
+        this._lastRecordedText = '';
         this._newFileBox.visible = false;
         this._editorViewBox.visible = false;
         this._listViewBox.visible = true;
@@ -529,11 +849,13 @@ class TakeNoteIndicator extends PanelMenu.Button {
         this._cancelAutoSaveTimer();
         this._activeFilename = filename;
         this._hasUnsavedChanges = false;
+        this._undoStack = [];
         const content = this._fileManager.readNote(filename);
 
         this._isLoadingNote = true;
         this._editorFilenameLabel.set_text(filename);
         this._editorText.set_text(content);
+        this._lastRecordedText = content;
         this._isLoadingNote = false;
         this._statusLabel.set_text('Saved');
 
@@ -560,6 +882,8 @@ class TakeNoteIndicator extends PanelMenu.Button {
 
         this._cancelAutoSaveTimer();
         this._hasUnsavedChanges = false;
+        this._undoStack = [];
+        this._lastRecordedText = '';
         this._fileManager.deleteNote(this._activeFilename);
         this._showListView();
     }
